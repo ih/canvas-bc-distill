@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+
+# Datasets and checkpoints (large, not version-controlled)
+datasets/
+checkpoints/
+local/
+
+# Editor
+.vscode/
+.idea/
+*.swp
