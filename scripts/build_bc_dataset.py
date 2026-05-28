@@ -32,6 +32,8 @@ from canvas_bc_distill.data.lerobot_sampler import discover_source_datasets
 from canvas_bc_distill.datasets.builder import (
     BuildConfig,
     DatasetBuilder,
+    LABELER_MODES,
+    LABELER_MODE_WM,
     write_balanced,
 )
 
@@ -78,6 +80,31 @@ def parse_args() -> argparse.Namespace:
                    choices=["diffusion", "mae", "gpt"])
     p.add_argument("--device", default=None)
     p.add_argument("--log-level", default="INFO")
+    p.add_argument(
+        "--labeler-mode",
+        default=LABELER_MODE_WM,
+        choices=list(LABELER_MODES),
+        help="Labeling strategy. 'wm' shows Claude WM-predicted next states; "
+             "'direct-anchored' shows only s0 with an action->camera mapping "
+             "baked into the prompt (no WM forward pass).",
+    )
+    p.add_argument(
+        "--labeler-model", default="opus",
+        help="Claude model name for labeling (default 'opus'). "
+             "Options: opus, sonnet, haiku.",
+    )
+    p.add_argument(
+        "--labeler-effort", default="max",
+        help="Claude effort level (default 'max'). Options: max, high, low.",
+    )
+    p.add_argument(
+        "--labeler-timeout", type=float, default=180.0,
+        help="Per-call Claude CLI timeout in seconds (default 180).",
+    )
+    p.add_argument(
+        "--labeler-retries", type=int, default=1,
+        help="Extra attempts after a LabelerError. 0 = no retry (default 1).",
+    )
     return p.parse_args()
 
 
@@ -99,13 +126,21 @@ def main() -> int:
     h_str, w_str = args.per_camera_size.lower().split("x")
     per_camera_size = (int(h_str), int(w_str))
 
+    save_predictions = args.save_predictions
+    if save_predictions and args.labeler_mode != LABELER_MODE_WM:
+        log.warning(
+            "--save-predictions has no effect in --labeler-mode %s (no WM "
+            "forward pass). Ignoring.", args.labeler_mode,
+        )
+        save_predictions = False
+
     cfg = BuildConfig(
         wm_checkpoint=args.wm_checkpoint,
         output_dir=args.output,
         dataset_paths=dataset_paths,
         num_samples=args.num_samples,
         parallelism=args.parallelism,
-        save_predictions=args.save_predictions,
+        save_predictions=save_predictions,
         contact_sheet_size=args.dump_contact_sheet,
         seed=args.seed,
         camera_keys=cameras,
@@ -114,10 +149,25 @@ def main() -> int:
         meta_path=args.meta_path,
         model_type=args.model_type,
         device=args.device,
+        labeler_mode=args.labeler_mode,
+        labeler_model=args.labeler_model,
+        labeler_effort=args.labeler_effort,
+        labeler_timeout_s=args.labeler_timeout,
+        labeler_retries=args.labeler_retries,
     )
 
     builder = DatasetBuilder(cfg)
     summary = builder.run()
+
+    if summary.get("rate_limited"):
+        log.info(
+            "Exiting with code 75 (EX_TEMPFAIL) — re-run to resume when "
+            "the Claude usage limit resets."
+        )
+        summary_path = Path(args.output) / "build_summary.json"
+        with open(summary_path, "w") as f:
+            json.dump(summary, f, indent=2, default=str)
+        return 75
 
     if args.balance_by_action:
         balanced_path = Path(args.output) / "dataset_balanced.parquet"

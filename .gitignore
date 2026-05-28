@@ -9,6 +9,10 @@ datasets/
 checkpoints/
 local/
 
+# Run artifacts — regenerable from scripts, not version-controlled
+logs/
+reports/
+
 # Editor
 .vscode/
 .idea/
